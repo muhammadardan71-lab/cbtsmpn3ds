@@ -4763,13 +4763,15 @@
       }
     }
 
-    /* --- DETEKSI KECURANGAN PINDAH TAB (SISWA) --- */
+    /* --- DETEKSI KECURANGAN PINDAH TAB (SISWA) - MAKSIMAL 3X --- */
+    const MAX_CHEAT_VIOLATIONS = 3;
     let _cheatCount = 0;
     let _cheatListenerActive = false;
     let _lastCheatTimestamp = 0;
+    let _cheatForceSubmitting = false;
 
-    function handleExamCheatEvent(reason) {
-      if (!_cheatListenerActive || !STATE.examRunner.participantId) return;
+    async function handleExamCheatEvent(reason) {
+      if (!_cheatListenerActive || !STATE.examRunner.participantId || _cheatForceSubmitting) return;
       const now = Date.now();
       // Debounce 1.5 detik agar blur + visibilitychange tidak dihitung 2x untuk 1 aksi
       if (now - _lastCheatTimestamp < 1500) return;
@@ -4781,15 +4783,37 @@
       if (badge && countEl) {
         countEl.textContent = _cheatCount;
         badge.classList.remove('hidden');
+        if (_cheatCount >= MAX_CHEAT_VIOLATIONS) {
+          badge.style.background = '#fee2e2';
+          badge.style.color = '#991b1b';
+        }
       }
-      showToast(`PERINGATAN KECURANGAN (#${_cheatCount}): Anda terdeteksi ${reason.replace(/_/g, ' ')}! Aktivitas ini dicatat ke Admin.`, 'error');
 
+      // Catat pelanggaran ke database Supabase
       callBackend('recordCheatViolation', [STATE.token, {
         examId: STATE.examRunner.exam.ExamID,
         participantId: STATE.examRunner.participantId,
         violationType: reason,
         count: _cheatCount
       }], null).catch(() => {});
+
+      if (_cheatCount >= MAX_CHEAT_VIOLATIONS) {
+        _cheatForceSubmitting = true;
+        _cheatListenerActive = false;
+        if (STATE.examRunner.timerInterval) {
+          clearInterval(STATE.examRunner.timerInterval);
+        }
+        showToast(`BATAS PELANGGARAN TERCAPAI (${_cheatCount}/${MAX_CHEAT_VIOLATIONS})! Anda otomatis dikeluarkan dan jawaban dikumpulkan.`, 'error');
+        await executeSubmitStudentExam(true);
+        _cheatForceSubmitting = false;
+        return;
+      }
+
+      const sisa = MAX_CHEAT_VIOLATIONS - _cheatCount;
+      showToast(
+        `PERINGATAN KECURANGAN (${_cheatCount}/${MAX_CHEAT_VIOLATIONS}): Terdeteksi ${reason.replace(/_/g, ' ')}! Sisa toleransi ${sisa}x lagi sebelum dikeluarkan otomatis.`,
+        'error'
+      );
     }
 
     document.addEventListener('visibilitychange', () => {
